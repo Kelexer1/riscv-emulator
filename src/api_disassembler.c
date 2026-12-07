@@ -97,7 +97,7 @@ char* disassemble_instruction(uint32_t addr, DecodedInstruction* ins, SymbolTabl
     if (sym)
       result = alloc_sprintf("%s x%d, %.*s", op_name, rd, (int)sym->len, sym->name);
     else
-      result = alloc_sprintf("%s x%d, 0x%X", op_name, rd, (uint32_t)imm);
+      result = alloc_sprintf("%s x%d, 0x%X", op_name, rd, ((uint32_t)imm) >> 12);
     break;
   case FORMAT_J:
     uint32_t target_j = addr + (uint32_t)imm;

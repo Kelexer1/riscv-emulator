@@ -210,6 +210,7 @@ DebugStopReason debugger_step(DebuggerState* dbg) {
   if (!dbg)
     return STOP_FAULT;
 
+  dbg->is_paused = 0;
   StepResult r = cpu_step_single(dbg->prog);
   DebugStopReason reason = classify_step(dbg, r);
 
@@ -224,14 +225,21 @@ DebugStopReason debugger_continue(DebuggerState* dbg) {
     return STOP_FAULT;
 
   if (debugger_find_breakpoint(dbg, dbg->prog->pc) != -1) {
-    DebugStopReason r = debugger_step(dbg);
-    if (r != STOP_STEP)
-      return r;
+    if (!dbg->is_paused) {
+      dbg->is_paused = 1;
+      return STOP_BREAKPOINT;
+    }
+    DebugStopReason reason = debugger_step(dbg);
+    if (reason != STOP_STEP)
+      return reason;
+    dbg->is_paused = 0;
   }
 
   while (dbg->prog->status == CPU_RUNNING) {
-    if (debugger_find_breakpoint(dbg, dbg->prog->pc) != -1)
+    if (debugger_find_breakpoint(dbg, dbg->prog->pc) != -1) {
+      dbg->is_paused = 1;
       return STOP_BREAKPOINT;
+    }
     DebugStopReason reason = debugger_step(dbg);
     if (reason != STOP_STEP)
       return reason;

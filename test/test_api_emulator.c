@@ -8,6 +8,30 @@ MemoryPage* page_alloc(PageTable* pt, uint32_t vaddr, PermissionMask perms);
 
 static ProgramState prog;
 
+typedef struct {
+  const char* input;
+  size_t input_position;
+  char output[32];
+  size_t output_length;
+} TestIO;
+
+static int test_read_char(void* context) {
+  TestIO* io = context;
+  if (!io->input[io->input_position])
+    return EOF;
+  return (unsigned char)io->input[io->input_position++];
+}
+
+static int test_write(void* context, const char* data, size_t length) {
+  TestIO* io = context;
+  if (length > sizeof(io->output) - io->output_length - 1)
+    return 0;
+  memcpy(io->output + io->output_length, data, length);
+  io->output_length += length;
+  io->output[io->output_length] = '\0';
+  return 1;
+}
+
 void setUp(void) { memset(&prog, 0, sizeof(ProgramState)); }
 
 void tearDown(void) {
@@ -262,9 +286,23 @@ void test_handle_instruction_invalid_op(void) {
 void test_handle_ecall_null_prog_fails(void) { TEST_ASSERT_EQUAL_INT(0, handle_ecall(NULL)); }
 
 void test_handle_ecall_print_int_succeeds(void) {
+  TestIO io = {0};
+  prog.io = (ProgramIO){.context = &io, .write = test_write};
   prog.registers[17] = 1;
   prog.registers[10] = 42;
   TEST_ASSERT_EQUAL_INT(1, handle_ecall(&prog));
+  TEST_ASSERT_EQUAL_STRING("42", io.output);
+}
+
+void test_handle_ecall_reads_from_program_io(void) {
+  TestIO io = {.input = "A"};
+  prog.io = (ProgramIO){.context = &io, .read_char = test_read_char};
+  prog.registers[17] = 12;
+
+  TEST_ASSERT_EQUAL_INT(1, handle_ecall(&prog));
+  TEST_ASSERT_EQUAL_UINT32('A', prog.registers[10]);
+  TEST_ASSERT_EQUAL_INT(1, handle_ecall(&prog));
+  TEST_ASSERT_EQUAL(CPU_HALTED, prog.status);
 }
 
 void test_handle_ecall_exit_sets_status(void) {
@@ -405,6 +443,28 @@ void test_cpu_step_single_ecall_exit(void) {
   TEST_ASSERT_EQUAL(CPU_EXITED, prog.status);
 }
 
+void test_cpu_step_single_ebreak_advances_pc(void) {
+  MemoryPage* page = page_alloc(&prog.pt, 0x1000, MEMORY_READ | MEMORY_EXECUTE);
+  uint32_t ebreak_bin = 0x00100073;
+  uint32_t addi_bin = (5u << 20) | (0u << 15) | (0u << 12) | (1u << 7) | 0x13u;
+
+  for (int i = 0; i < 4; i++) {
+    page->data[i] = (uint8_t)(ebreak_bin >> (i * 8));
+    page->data[4 + i] = (uint8_t)(addi_bin >> (i * 8));
+  }
+  prog.pc = 0x1000;
+
+  StepResult first = cpu_step_single(&prog);
+  TEST_ASSERT_EQUAL(STEP_EBREAK, first.status);
+  TEST_ASSERT_EQUAL_UINT32(0x1004, first.pc_new);
+  TEST_ASSERT_EQUAL_UINT32(0x1004, prog.pc);
+
+  StepResult second = cpu_step_single(&prog);
+  TEST_ASSERT_EQUAL(STEP_OK, second.status);
+  TEST_ASSERT_EQUAL_UINT32(5, prog.registers[1]);
+  TEST_ASSERT_EQUAL_UINT32(0x1008, prog.pc);
+}
+
 /* ---------------------------------------------------------------------
  * step_status_is_fault
  * ------------------------------------------------------------------- */
@@ -460,6 +520,7 @@ int main(void) {
 
   RUN_TEST(test_handle_ecall_null_prog_fails);
   RUN_TEST(test_handle_ecall_print_int_succeeds);
+  RUN_TEST(test_handle_ecall_reads_from_program_io);
   RUN_TEST(test_handle_ecall_exit_sets_status);
   RUN_TEST(test_handle_ecall_exit_with_code_sets_status_and_code);
   RUN_TEST(test_handle_ecall_unknown_syscall_fails);
@@ -473,6 +534,7 @@ int main(void) {
   RUN_TEST(test_cpu_step_single_decode_fault_halts);
   RUN_TEST(test_cpu_step_single_executes_and_advances_pc);
   RUN_TEST(test_cpu_step_single_ecall_exit);
+  RUN_TEST(test_cpu_step_single_ebreak_advances_pc);
 
   RUN_TEST(test_step_status_is_fault_classification);
 

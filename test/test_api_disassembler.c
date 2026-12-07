@@ -148,7 +148,7 @@ void test_disassemble_u_format_no_symbol(void) {
   char* result = disassemble_instruction(0, &ins, NULL);
 
   TEST_ASSERT_NOT_NULL(result);
-  TEST_ASSERT_EQUAL_STRING("lui x5, 0x12345000", result);
+  TEST_ASSERT_EQUAL_STRING("lui x5, 0x12345", result);
   free(result);
 }
 

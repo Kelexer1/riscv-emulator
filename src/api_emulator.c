@@ -12,6 +12,20 @@
 #include <time.h>
 #include <unistd.h>
 
+static int write_stdout(ProgramState* prog, const char* text, size_t length) {
+  if (prog->io.write)
+    return prog->io.write(prog->io.context, text, length);
+  return fwrite(text, 1, length, stdout) == length && fflush(stdout) == 0;
+}
+
+static int read_input_char(ProgramState* prog) {
+  return prog->io.read_char ? prog->io.read_char(prog->io.context) : getchar();
+}
+
+static int input_at_eof(const ProgramState* prog) {
+  return prog->io.read_char ? 1 : feof(stdin);
+}
+
 /**
  * @brief Encodes the outcome of executing a single decoded instruction
  */
@@ -33,18 +47,23 @@ typedef enum : uint8_t {
  * @return int 1 if a valid integer was read, 0 if the line was not a valid integer (recoverable,
  * stdin's error state is cleared), -1 if stdin has reached EOF
  */
-static int read_int_from_stdin(int base, int* out) {
+static int read_int_from_stdin(ProgramState* prog, int base, int* out) {
   if (!out)
     return 0;
 
   char buf[16];
   char* end;
 
-  if (fgets(buf, sizeof(buf), stdin) != NULL) {
-    size_t len = strlen(buf);
+  size_t len = 0;
+  int c;
+  while (len < sizeof(buf) - 1 && (c = read_input_char(prog)) != EOF) {
+    buf[len++] = (char)c;
+    if (c == '\n') break;
+  }
+  buf[len] = '\0';
+  if (len > 0) {
     if (len == sizeof(buf) - 1 && buf[len - 1] != '\n') {
-      int c;
-      while ((c = fgetc(stdin)) != EOF && c != '\n')
+      while ((c = read_input_char(prog)) != EOF && c != '\n')
         ;
     }
 
@@ -65,7 +84,7 @@ static int read_int_from_stdin(int base, int* out) {
     return 1;
   }
 
-  if (feof(stdin))
+  if (input_at_eof(prog))
     return -1;
   clearerr(stdin);
   return 0;
@@ -88,23 +107,29 @@ static int handle_ecall(ProgramState* prog) {
   uint32_t* a1 = &prog->registers[11];
 
   switch (a7) {
-  case 1:
-    fprintf(stdout, "%d", *a0);
-    return 1;
+  case 1: {
+    char number[sizeof(int) * 3 + 2];
+    int number_length = snprintf(number, sizeof(number), "%d", *a0);
+    if (number_length < 0) return 0;
+    return write_stdout(prog, number, (size_t)number_length);
+  }
   case 4:
     uint32_t curr_read = *a0;
     uint8_t c_read = 0;
-    while (mem_read_u8(&prog->pt, curr_read++, &c_read) == ACCESS_OK && c_read != '\0')
-      fprintf(stdout, "%c", (char)c_read);
+    while (mem_read_u8(&prog->pt, curr_read++, &c_read) == ACCESS_OK && c_read != '\0') {
+      char character = (char)c_read;
+      if (!write_stdout(prog, &character, 1))
+        return 0;
+    }
     if (c_read != '\0')
       return 0;
     return 1;
   case 5:
     int x;
     {
-      int result = read_int_from_stdin(10, &x);
+      int result = read_int_from_stdin(prog, 10, &x);
       if (result == 0)
-        result = read_int_from_stdin(16, &x);
+        result = read_int_from_stdin(prog, 16, &x);
       if (result > 0) {
         *a0 = x;
         return 1;
@@ -120,11 +145,11 @@ static int handle_ecall(ProgramState* prog) {
     uint32_t curr_write = *a0;
     int c_write;
     int hit_eof = 0;
-    while ((c_write = fgetc(stdin)) != EOF && c_write != '\n')
+    while ((c_write = read_input_char(prog)) != EOF && c_write != '\n')
       if (mem_write_u8(&prog->pt, curr_write++, (uint8_t)c_write, MEMORY_READ | MEMORY_WRITE) != ACCESS_OK)
         return 0;
     if (c_write == EOF) {
-      if (feof(stdin)) {
+      if (input_at_eof(prog)) {
         hit_eof = 1;
       } else {
         clearerr(stdin);
@@ -169,12 +194,12 @@ static int handle_ecall(ProgramState* prog) {
     prog->status = CPU_EXITED;
     return 1;
   case 11:
-    fprintf(stdout, "%c", *a0);
-    return 1;
+    char character = (char)*a0;
+    return write_stdout(prog, &character, 1);
   case 12:
-    int c = getchar();
+    int c = read_input_char(prog);
     if (c == EOF) {
-      if (feof(stdin)) {
+      if (input_at_eof(prog)) {
         prog->status = CPU_HALTED;
         return 1;
       }
@@ -202,14 +227,20 @@ static int handle_ecall(ProgramState* prog) {
     thrd_sleep(&duration, NULL);
     return 1;
   case 34:
-    fprintf(stdout, "%X", *a0);
-    return 1;
-  case 35:
-    print_binary(*a0);
-    return 1;
-  case 36:
-    fprintf(stdout, "%u", *a0);
-    return 1;
+    char hex[sizeof(uint32_t) * 2 + 1];
+    int hex_length = snprintf(hex, sizeof(hex), "%X", *a0);
+    return hex_length >= 0 && write_stdout(prog, hex, (size_t)hex_length);
+  case 35: {
+    char binary[32];
+    for (int i = 31; i >= 0; i--)
+      binary[31 - i] = (*a0 >> i) & 1 ? '1' : '0';
+    return write_stdout(prog, binary, sizeof binary);
+  }
+  case 36: {
+    char number[sizeof(uint32_t) * 3 + 1];
+    int number_length = snprintf(number, sizeof(number), "%u", *a0);
+    return number_length >= 0 && write_stdout(prog, number, (size_t)number_length);
+  }
   default:
     return 0;
   }
@@ -585,6 +616,7 @@ StepResult cpu_step_single(ProgramState* prog) {
     break;
   case EXEC_EBREAK:
     r.status = STEP_EBREAK;
+    prog->pc += 4;
     break;
   case EXEC_INVALID_OP:
     prog->status = CPU_HALTED;

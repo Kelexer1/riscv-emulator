@@ -207,13 +207,13 @@ static int parse_address_or_symbol(DebuggerState* dbg, const char* token, uint32
 static void print_stop_reason(DebuggerState* dbg, DebugStopReason reason) {
   switch (reason) {
   case STOP_BREAKPOINT:
-    fprintf(stdout, "Breakpoint hit\n");
+    fprintf(stdout, "Program hit breakpoint\n");
     break;
   case STOP_WATCHPOINT:
     fprintf(stdout, "Watchpoint triggered\n");
     break;
   case STOP_EBREAK:
-    fprintf(stdout, "EBREAK\n");
+    fprintf(stdout, "Program hit ebreak\n");
     break;
   case STOP_EXITED:
     fprintf(stdout, "Program exited (code %d)\n", dbg->prog->exit_code);

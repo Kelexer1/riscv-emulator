@@ -3,6 +3,7 @@
 
 #include "elf32_load.h"
 #include "memory.h"
+#include <stddef.h>
 
 #define MAX_ELF_FILE_SIZE (256u * 1024u * 1024u)
 
@@ -10,6 +11,18 @@
  * @brief Encodes the run status of a loaded program
  */
 typedef enum : uint8_t { CPU_RUNNING, CPU_PAUSED, CPU_EXITED, CPU_HALTED } CPUStatus;
+
+/**
+ * @brief Optional per-program character input and byte output handlers
+ *
+ * A missing handler uses stdin or stdout. The read handler returns EOF at end of input, and the
+ * write handler returns nonzero on success.
+ */
+typedef struct {
+  void* context;
+  int (*read_char)(void* context);
+  int (*write)(void* context, const char* data, size_t length);
+} ProgramIO;
 
 /**
  * @brief Encodes the full runtime state of a loaded, running program
@@ -22,6 +35,7 @@ typedef struct {
   uint32_t stack_limit;
   CPUStatus status;
   int exit_code;
+  ProgramIO io;
 } ProgramState;
 
 /**
