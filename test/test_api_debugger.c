@@ -371,7 +371,7 @@ void test_debugger_continue_stops_at_breakpoint(void) {
   TEST_ASSERT_EQUAL_UINT32(5, prog.registers[1]); /* first instruction did run */
 }
 
-void test_debugger_continue_steps_over_breakpoint_at_current_pc(void) {
+void test_debugger_continue_stops_at_breakpoint_at_current_pc(void) {
   uint32_t addi1 = (5u << 20) | (0u << 15) | (0u << 12) | (1u << 7) | 0x13u;
   write_word_at(0x1000, addi1);
   write_word_at(0x1004, 0x73); /* ecall */
@@ -384,9 +384,12 @@ void test_debugger_continue_steps_over_breakpoint_at_current_pc(void) {
 
   DebugStopReason reason = debugger_continue(&dbg);
 
-  /* Should step over the breakpoint at the current pc rather than
-   * immediately reporting STOP_BREAKPOINT without making progress. */
-  TEST_ASSERT_EQUAL(STOP_EXITED, reason);
+  TEST_ASSERT_EQUAL(STOP_BREAKPOINT, reason);
+  TEST_ASSERT_EQUAL_UINT32(0, prog.registers[1]);
+
+  /* A subsequent continue steps over the breakpoint instead of stopping
+   * repeatedly at the same address. */
+  TEST_ASSERT_EQUAL(STOP_EXITED, debugger_continue(&dbg));
   TEST_ASSERT_EQUAL_UINT32(5, prog.registers[1]);
 }
 
@@ -602,7 +605,7 @@ int main(void) {
 
   RUN_TEST(test_debugger_continue_null_dbg_returns_fault);
   RUN_TEST(test_debugger_continue_stops_at_breakpoint);
-  RUN_TEST(test_debugger_continue_steps_over_breakpoint_at_current_pc);
+  RUN_TEST(test_debugger_continue_stops_at_breakpoint_at_current_pc);
   RUN_TEST(test_debugger_continue_runs_to_exit);
   RUN_TEST(test_debugger_continue_runs_to_fault);
 
